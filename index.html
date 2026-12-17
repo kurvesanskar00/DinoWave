@@ -227,7 +227,7 @@
             <!-- Dino Music Logo — Loaded directly from Internet -->
             <div class="w-11 h-11 rounded-2xl overflow-hidden bg-gradient-to-br from-[#10D98A]/20 to-[#0B2119] flex items-center justify-center shadow-[0_0_20px_rgba(16,217,138,0.22)] group-hover:scale-105 transition-transform shrink-0">
               <img 
-                src="[https://i.imgur.com/G5qWvAt.png](https://i.imgur.com/G5qWvAt.png)" 
+                src="https://i.imgur.com/G5qWvAt.png" 
                 alt="Dino Music Logo" 
                 class="w-full h-full object-cover"
                 onerror="this.src='https://i.ibb.co/3Wq8p1b/dino-logo.png';"
@@ -441,7 +441,7 @@
   <!-- APPLICATION SCRIPT -->
   <script>
     // ================= FIREBASE CLOUD & ADMIN CONFIG =================
-    const FIREBASE_BASE_URL = "https://console.firebase.google.com/u/1/project/dinowave-music/database/dinowave-music-default-rtdb/data/~2F";// mera Firebase Realtime Database URL yahan hai
+    const FIREBASE_BASE_URL = "https://dinowave-music-default-rtdb.asia-southeast1.firebasedatabase.app";// mera Firebase Realtime Database URL yahan hai
     const ADMIN_PIN = "1906"; // Apna secret 4-digit PIN yahan likhein
 
     const isFirebaseConfigured = () =>
@@ -502,12 +502,25 @@
         if (item) item.status = 'approved';
         localStorage.setItem('cs_cloud_sim', JSON.stringify(sim));
       } else {
-        await fetch(`${FIREBASE_BASE_URL}/songs/${firebaseKey}.json`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ status: 'approved' })
-        });
+        try {
+          const res = await fetch(`${FIREBASE_BASE_URL}/songs/${firebaseKey}.json`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ status: 'approved' })
+          });
+          if (!res.ok) {
+            const errText = await res.text();
+            showToast(`Firebase approve failed (${res.status}): Check Rules!`, 'error');
+            console.error("Firebase PATCH error:", res.status, errText);
+            return; // Yahin ruk jaye, jhoota approve na kare
+          }
+        } catch (e) {
+          showToast('Network error while approving song', 'error');
+          console.error(e);
+          return;
+        }
       }
+
       const idx = state.pendingCloudTracks.findIndex(t => t.firebaseKey === firebaseKey);
       if (idx > -1) {
         const [approved] = state.pendingCloudTracks.splice(idx, 1);
@@ -2383,13 +2396,7 @@
       const overrides = loadUserPreferences();
       const customTracks = await getAllCustomTracksFromDB();
 
-      const cloudData = await fetchCloudSongs();
-      state.pendingCloudTracks = cloudData.pending || [];
-
-      // Purani state.tracks wali line ko is se replace karein:
-      state.tracks = [...(cloudData.approved || []), ...customTracks, ...curatedHydrated];
-
-      // Merge curated catalog with metadata overrides and custom IndexedDB tracks
+      // 1. Pehle curated catalog tayyar karein
       const curatedHydrated = DEFAULT_TRACKS.map(t => {
         if (overrides[t.id]) {
           return { ...t, ...overrides[t.id] };
@@ -2397,7 +2404,12 @@
         return { ...t };
       });
 
-      state.tracks = [...customTracks, ...curatedHydrated];
+      // 2. Firebase se approved aur pending songs laayein
+      const cloudData = await fetchCloudSongs();
+      state.pendingCloudTracks = cloudData.pending || [];
+
+      // 3. Ab TEENO ko ek saath merge karein (overwrite nahi!)
+      state.tracks = [...(cloudData.approved || []), ...customTracks, ...curatedHydrated];
 
       // Initialize Player UI with last played or first track
       const initialTrack = state.tracks.find(t => t.id === state.currentTrackId) || state.tracks[0];
